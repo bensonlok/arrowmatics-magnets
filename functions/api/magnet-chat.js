@@ -129,7 +129,7 @@ export async function onRequestPost(context) {
   const lead = sanitizeLead(body.lead);
   if (!lead) {
     return json(
-      { error: "Name and WhatsApp or email are required before chatting." },
+      { error: LEAD_ERROR },
       400,
       cors
     );
@@ -546,17 +546,126 @@ function contentToText(content) {
     .join("\n");
 }
 
+/* ---- WhatsApp / lead validation (shared logic; identical copy lives in main-app/js/magnet-expert-chat.js) ---- */
+var MEC_LEAD = (function () {
+  var COUNTRY_CODES = ("1 7 20 27 30 31 32 33 34 36 39 40 41 43 44 45 46 47 48 49 51 52 53 54 55 56 57 58 60 61 62 63 64 65 66 " +
+    "81 82 84 86 90 91 92 93 94 95 98 211 212 213 216 218 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239 " +
+    "240 241 242 243 244 245 246 248 249 250 251 252 253 254 255 256 257 258 260 261 262 263 264 265 266 267 268 269 290 291 297 298 299 " +
+    "350 351 352 353 354 355 356 357 358 359 370 371 372 373 374 375 376 377 378 379 380 381 382 383 385 386 387 389 " +
+    "420 421 423 500 501 502 503 504 505 506 507 508 509 590 591 592 593 594 595 596 597 598 599 " +
+    "670 672 673 674 675 676 677 678 679 680 681 682 683 685 686 687 688 689 690 691 692 " +
+    "850 852 853 855 856 880 886 960 961 962 963 964 965 966 967 968 970 971 972 973 974 975 976 977 992 993 994 995 996 998").split(" ");
+  var CC_SET = {};
+  COUNTRY_CODES.forEach(function (c) { CC_SET[c] = true; });
+
+  function findCC(digits) {
+    for (var len = 1; len <= 3; len++) {
+      var c = digits.slice(0, len);
+      if (CC_SET[c]) return c;
+    }
+    return "";
+  }
+
+  /* National-number rules per country code: [min, max] digits after the country code. */
+  function nsnOk(cc, nsn) {
+    if (!/^\d+$/.test(nsn)) return false;
+    if (cc === "60") {
+      /* Malaysia: mobiles 1X-XXXXXXX / 11-XXXX XXXX (9-10 digits); fixed lines 8-9 digits. */
+      if (nsn.charAt(0) === "1") return nsn.length === 9 || nsn.length === 10;
+      if (nsn.charAt(0) === "0") return false;
+      return nsn.length >= 8 && nsn.length <= 9;
+    }
+    if (cc === "65") return /^[3689]\d{7}$/.test(nsn);
+    if (cc === "62") return nsn.length >= 8 && nsn.length <= 12 && nsn.charAt(0) !== "0";
+    if (cc === "1") return /^[2-9]\d{9}$/.test(nsn);
+    return nsn.length >= 7 && nsn.length <= 12 && nsn.charAt(0) !== "0";
+  }
+
+  function intl(digits) {
+    var cc = findCC(digits);
+    if (!cc) return null;
+    var nsn = digits.slice(cc.length);
+    if (cc !== "39" && nsn.charAt(0) === "0") nsn = nsn.replace(/^0+/, ""); /* trunk 0 written after the country code */
+    if (!nsnOk(cc, nsn)) return null;
+    var all = cc + nsn;
+    if (all.length < 8 || all.length > 15) return null;
+    return "+" + all;
+  }
+
+  function plausibleNational(nsn) {
+    return /^\d{7,12}$/.test(nsn);
+  }
+
+  /* Normalise a WhatsApp number to E.164 (+<country><number>) or return null if invalid.
+     dial = country code chosen in the selector (default "60"); "" means "Other" (visitor must type +code). */
+  function normalizePhone(raw, dial) {
+    var s = String(raw == null ? "" : raw).trim();
+    if (!s) return null;
+    if (/[^0-9\s\-().+\u00a0]/.test(s)) return null; /* letters, #, *, commas, slashes ... */
+    if ((s.match(/\+/g) || []).length > 1) return null;
+    if (s.indexOf("+") > 0) return null;
+    var d = s.replace(/[^0-9+]/g, "");
+    dial = dial == null ? "60" : String(dial).replace(/[^0-9]/g, "");
+    if (d.charAt(0) === "+") return intl(d.slice(1));
+    if (d.slice(0, 2) === "00") return intl(d.slice(2));
+    if (!/^\d+$/.test(d)) return null;
+    if (d.charAt(0) === "0") {
+      /* National format with trunk 0, e.g. 012-345 6789 */
+      if (!dial) return null;
+      var nat = d.replace(/^0+/, "");
+      return intl(dial + nat);
+    }
+    /* No + and no leading 0: could already carry a country code (e.g. 60123456789, 6282190692136). */
+    if (dial && d.indexOf(dial) === 0) {
+      var rest = d.slice(dial.length);
+      if (nsnOk(dial, rest)) return "+" + dial + rest;
+      if (rest.charAt(0) === "0") {
+        var rest2 = rest.replace(/^0+/, "");
+        if (nsnOk(dial, rest2)) return "+" + dial + rest2;
+      }
+    }
+    var asIntl = intl(d);
+    if (dial) {
+      var asNational = nsnOk(dial, d) ? "+" + dial + d : null;
+      if (asNational && asIntl && asIntl !== asNational) {
+        /* Ambiguous: prefer the selected country unless the digits are too long to be one of its national numbers. */
+        return d.length > 12 ? asIntl : asNational;
+      }
+      if (asNational) return asNational;
+      /* Not a valid number for the selected country: accept it only if it is a valid international number with its own country code. */
+      if (asIntl) return asIntl;
+      return null;
+    }
+    return asIntl;
+  }
+
+  function nameOk(name) {
+    var letters = String(name == null ? "" : name).match(/\p{L}/gu) || [];
+    return letters.length >= 2;
+  }
+
+  function emailOk(email) {
+    var e = String(email == null ? "" : email).trim();
+    if (!e) return true; /* optional */
+    return e.length <= 120 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e);
+  }
+
+  return { normalizePhone: normalizePhone, nameOk: nameOk, emailOk: emailOk };
+})();
+
 function sanitizeLead(lead) {
   if (!lead || typeof lead !== "object") return null;
   const name = String(lead.name || "").trim().slice(0, 80);
-  const phone = String(lead.phone || "").trim().slice(0, 40);
   const email = String(lead.email || "").trim().slice(0, 120);
-  if (name.length < 2) return null;
-  const phoneOk = phone.replace(/\s+/g, "").length >= 8;
-  const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-  if (!phoneOk && !emailOk) return null;
-  return { name, phone: phoneOk ? phone : "", email: emailOk ? email : "" };
+  if (!MEC_LEAD.nameOk(name)) return null;
+  /* WhatsApp is required and must be a real, dialable number. Normalised to E.164, e.g. +60123456789. */
+  const phone = MEC_LEAD.normalizePhone(lead.phone, lead.countryCode);
+  if (!phone) return null;
+  if (!MEC_LEAD.emailOk(email)) return null;
+  return { name, phone, email };
 }
+
+const LEAD_ERROR = "Please enter your name and a valid WhatsApp number with country code (e.g. +60 12-345 6789) before chatting.";
 
 function lastUserText(messages) {
   if (!Array.isArray(messages)) return { text: "", image: null };
@@ -577,10 +686,11 @@ function lastUserText(messages) {
 }
 
 function leadLines(lead) {
+  const digits = String(lead.phone || "").replace(/\D/g, "");
   return [
-    `Name: ${lead.name}`,
-    lead.phone ? `WhatsApp/phone: ${lead.phone}` : null,
-    lead.email ? `Email: ${lead.email}` : null,
+    "Name: " + lead.name,
+    lead.phone ? "WhatsApp: " + lead.phone + " — https://wa.me/" + digits : null,
+    lead.email ? "Email: " + lead.email : null,
   ].filter(Boolean);
 }
 
@@ -627,7 +737,7 @@ async function notifyLead(env, lead, messages) {
     }
     first = String(first).slice(0, 200);
     const text = [
-      "🧲 Magnet Expert lead (magnets.com.my)",
+      "🧲 New Magnet Expert lead (magnets.com.my)",
       ...leadLines(lead),
       first ? `First msg: ${first}` : null,
     ]

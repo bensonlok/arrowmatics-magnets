@@ -38,11 +38,128 @@
     return n;
   }
 
+  /* ---- WhatsApp / lead validation (shared logic; identical copy lives in main-app/js/magnet-expert-chat.js) ---- */
+  var MEC_LEAD = (function () {
+    var COUNTRY_CODES = ("1 7 20 27 30 31 32 33 34 36 39 40 41 43 44 45 46 47 48 49 51 52 53 54 55 56 57 58 60 61 62 63 64 65 66 " +
+      "81 82 84 86 90 91 92 93 94 95 98 211 212 213 216 218 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239 " +
+      "240 241 242 243 244 245 246 248 249 250 251 252 253 254 255 256 257 258 260 261 262 263 264 265 266 267 268 269 290 291 297 298 299 " +
+      "350 351 352 353 354 355 356 357 358 359 370 371 372 373 374 375 376 377 378 379 380 381 382 383 385 386 387 389 " +
+      "420 421 423 500 501 502 503 504 505 506 507 508 509 590 591 592 593 594 595 596 597 598 599 " +
+      "670 672 673 674 675 676 677 678 679 680 681 682 683 685 686 687 688 689 690 691 692 " +
+      "850 852 853 855 856 880 886 960 961 962 963 964 965 966 967 968 970 971 972 973 974 975 976 977 992 993 994 995 996 998").split(" ");
+    var CC_SET = {};
+    COUNTRY_CODES.forEach(function (c) { CC_SET[c] = true; });
+
+    function findCC(digits) {
+      for (var len = 1; len <= 3; len++) {
+        var c = digits.slice(0, len);
+        if (CC_SET[c]) return c;
+      }
+      return "";
+    }
+
+    /* National-number rules per country code: [min, max] digits after the country code. */
+    function nsnOk(cc, nsn) {
+      if (!/^\d+$/.test(nsn)) return false;
+      if (cc === "60") {
+        /* Malaysia: mobiles 1X-XXXXXXX / 11-XXXX XXXX (9-10 digits); fixed lines 8-9 digits. */
+        if (nsn.charAt(0) === "1") return nsn.length === 9 || nsn.length === 10;
+        if (nsn.charAt(0) === "0") return false;
+        return nsn.length >= 8 && nsn.length <= 9;
+      }
+      if (cc === "65") return /^[3689]\d{7}$/.test(nsn);
+      if (cc === "62") return nsn.length >= 8 && nsn.length <= 12 && nsn.charAt(0) !== "0";
+      if (cc === "1") return /^[2-9]\d{9}$/.test(nsn);
+      return nsn.length >= 7 && nsn.length <= 12 && nsn.charAt(0) !== "0";
+    }
+
+    function intl(digits) {
+      var cc = findCC(digits);
+      if (!cc) return null;
+      var nsn = digits.slice(cc.length);
+      if (cc !== "39" && nsn.charAt(0) === "0") nsn = nsn.replace(/^0+/, ""); /* trunk 0 written after the country code */
+      if (!nsnOk(cc, nsn)) return null;
+      var all = cc + nsn;
+      if (all.length < 8 || all.length > 15) return null;
+      return "+" + all;
+    }
+
+    function plausibleNational(nsn) {
+      return /^\d{7,12}$/.test(nsn);
+    }
+
+    /* Normalise a WhatsApp number to E.164 (+<country><number>) or return null if invalid.
+       dial = country code chosen in the selector (default "60"); "" means "Other" (visitor must type +code). */
+    function normalizePhone(raw, dial) {
+      var s = String(raw == null ? "" : raw).trim();
+      if (!s) return null;
+      if (/[^0-9\s\-().+\u00a0]/.test(s)) return null; /* letters, #, *, commas, slashes ... */
+      if ((s.match(/\+/g) || []).length > 1) return null;
+      if (s.indexOf("+") > 0) return null;
+      var d = s.replace(/[^0-9+]/g, "");
+      dial = dial == null ? "60" : String(dial).replace(/[^0-9]/g, "");
+      if (d.charAt(0) === "+") return intl(d.slice(1));
+      if (d.slice(0, 2) === "00") return intl(d.slice(2));
+      if (!/^\d+$/.test(d)) return null;
+      if (d.charAt(0) === "0") {
+        /* National format with trunk 0, e.g. 012-345 6789 */
+        if (!dial) return null;
+        var nat = d.replace(/^0+/, "");
+        return intl(dial + nat);
+      }
+      /* No + and no leading 0: could already carry a country code (e.g. 60123456789, 6282190692136). */
+      if (dial && d.indexOf(dial) === 0) {
+        var rest = d.slice(dial.length);
+        if (nsnOk(dial, rest)) return "+" + dial + rest;
+        if (rest.charAt(0) === "0") {
+          var rest2 = rest.replace(/^0+/, "");
+          if (nsnOk(dial, rest2)) return "+" + dial + rest2;
+        }
+      }
+      var asIntl = intl(d);
+      if (dial) {
+        var asNational = nsnOk(dial, d) ? "+" + dial + d : null;
+        if (asNational && asIntl && asIntl !== asNational) {
+          /* Ambiguous: prefer the selected country unless the digits are too long to be one of its national numbers. */
+          return d.length > 12 ? asIntl : asNational;
+        }
+        if (asNational) return asNational;
+        /* Not a valid number for the selected country: accept it only if it is a valid international number with its own country code. */
+        if (asIntl) return asIntl;
+        return null;
+      }
+      return asIntl;
+    }
+
+    function nameOk(name) {
+      var letters = String(name == null ? "" : name).match(/\p{L}/gu) || [];
+      return letters.length >= 2;
+    }
+
+    function emailOk(email) {
+      var e = String(email == null ? "" : email).trim();
+      if (!e) return true; /* optional */
+      return e.length <= 120 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e);
+    }
+
+    return { normalizePhone: normalizePhone, nameOk: nameOk, emailOk: emailOk };
+  })();
+
+  /* A stored lead is valid only if name and WhatsApp pass the same checks as the server. */
   function validLead(L) {
-    if (!L || !L.name || String(L.name).trim().length < 2) return false;
-    var phone = String(L.phone || "").replace(/\s+/g, "");
-    var email = String(L.email || "").trim();
-    return phone.length >= 8 || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+    if (!L || typeof L !== "object") return false;
+    if (!MEC_LEAD.nameOk(L.name)) return false;
+    if (!MEC_LEAD.normalizePhone(L.phone, L.countryCode)) return false;
+    if (!MEC_LEAD.emailOk(L.email)) return false;
+    return true;
+  }
+
+  function normaliseLead(L) {
+    return {
+      name: String(L.name || "").trim(),
+      phone: MEC_LEAD.normalizePhone(L.phone, L.countryCode) || "",
+      email: String(L.email || "").trim(),
+    };
   }
 
   var root = el("div", { id: "magnets-expert-root" });
@@ -99,7 +216,7 @@
   gate.appendChild(
     el("p", {
       class: "mec-gate-intro",
-      text: "Stop searching — ask here. Tell us who we are helping (name + WhatsApp or email) and we will guide you to the right magnetic separator. You can send a machine photo or sketch anytime.",
+      text: "Stop searching — ask here. Tell us who we are helping (name + WhatsApp) and we will guide you to the right magnetic separator. You can send a machine photo or sketch anytime.",
     })
   );
   var nameIn = el("input", {
@@ -108,21 +225,59 @@
     placeholder: "Your name *",
     autocomplete: "name",
   });
+  var ccSel = el("select", {
+    id: "mec-cc",
+    "aria-label": "Country code",
+    autocomplete: "tel-country-code",
+  });
+  [
+    ["60", "Malaysia +60"],
+    ["62", "Indonesia +62"],
+    ["65", "Singapore +65"],
+    ["673", "Brunei +673"],
+    ["66", "Thailand +66"],
+    ["63", "Philippines +63"],
+    ["84", "Vietnam +84"],
+    ["86", "China +86"],
+    ["852", "Hong Kong +852"],
+    ["886", "Taiwan +886"],
+    ["91", "India +91"],
+    ["880", "Bangladesh +880"],
+    ["92", "Pakistan +92"],
+    ["94", "Sri Lanka +94"],
+    ["61", "Australia +61"],
+    ["81", "Japan +81"],
+    ["82", "South Korea +82"],
+    ["971", "UAE +971"],
+    ["966", "Saudi Arabia +966"],
+    ["44", "United Kingdom +44"],
+    ["1", "USA / Canada +1"],
+    ["", "Other (type +code)"],
+  ].forEach(function (c) {
+    var o = el("option", { value: c[0], text: c[1] });
+    if (c[0] === "60") o.setAttribute("selected", "selected");
+    ccSel.appendChild(o);
+  });
+  ccSel.value = "60";
   var phoneIn = el("input", {
     id: "mec-phone",
     type: "tel",
-    placeholder: "WhatsApp / mobile",
-    autocomplete: "tel",
+    inputmode: "tel",
+    placeholder: "WhatsApp no. *",
+    autocomplete: "tel-national",
+    required: "required",
+    "aria-required": "true",
   });
+  var phoneRow = el("div", { class: "mec-phone-row" }, [ccSel, phoneIn]);
   var emailIn = el("input", {
     id: "mec-email",
     type: "email",
-    placeholder: "Email",
+    placeholder: "Email (optional)",
     autocomplete: "email",
   });
   var gateHint = el("p", {
     class: "mec-gate-hint",
-    text: "Required: name + (WhatsApp or email). Used only to answer your enquiry. We reply within 1–3 hours (Malaysia business hours).",
+    text: "Required: name + WhatsApp number. Email is optional. Used only to answer your enquiry. We reply within 1–3 hours (Malaysia business hours).",
   });
   var gateErr = el("p", { id: "mec-gate-err", class: "mec-gate-err", text: "" });
   var gateBtn = el("button", {
@@ -131,7 +286,7 @@
     text: "Start — guide me to the right separator",
   });
   gate.appendChild(nameIn);
-  gate.appendChild(phoneIn);
+  gate.appendChild(phoneRow);
   gate.appendChild(emailIn);
   gate.appendChild(gateHint);
   gate.appendChild(gateErr);
@@ -394,6 +549,10 @@
   }
 
   if (validLead(lead)) {
+    lead = normaliseLead(lead);
+    try {
+      localStorage.setItem("magnets_expert_lead", JSON.stringify(lead));
+    } catch (e) {}
     if (lead.name) nameIn.value = lead.name;
     if (lead.phone) phoneIn.value = lead.phone;
     if (lead.email) emailIn.value = lead.email;
@@ -463,24 +622,68 @@
     }
   });
 
-  gateBtn.addEventListener("click", function () {
-    var next = {
-      name: (nameIn.value || "").trim(),
-      phone: (phoneIn.value || "").trim(),
-      email: (emailIn.value || "").trim(),
-    };
-    if (!validLead(next)) {
-      gateErr.textContent = "Enter your name and at least WhatsApp or email.";
-      showGate();
-      return;
+  function showGateError(msg, field) {
+    gateErr.textContent = msg;
+    showGate();
+    if (field) {
+      try {
+        field.focus();
+      } catch (e) {}
+    }
+  }
+
+  /* Check name, WhatsApp and optional email. Returns a normalised lead or null (and shows the error). */
+  function checkGate() {
+    var name = (nameIn.value || "").trim();
+    var rawPhone = (phoneIn.value || "").trim();
+    var email = (emailIn.value || "").trim();
+    var dial = ccSel.value;
+    if (!MEC_LEAD.nameOk(name)) {
+      showGateError("Please enter your name (at least 2 letters).", nameIn);
+      return null;
+    }
+    if (!rawPhone) {
+      showGateError("Please enter your WhatsApp number so we can contact you.", phoneIn);
+      return null;
+    }
+    var phone = MEC_LEAD.normalizePhone(rawPhone, dial);
+    if (!phone) {
+      showGateError(
+        "Please enter a valid WhatsApp number, e.g. 012-345 6789 (Malaysia) or +62 812-3456-7890. Digits only, no letters or symbols like # or *.",
+        phoneIn
+      );
+      return null;
+    }
+    if (!MEC_LEAD.emailOk(email)) {
+      showGateError("Please check your email address, or leave it blank.", emailIn);
+      return null;
     }
     gateErr.textContent = "";
+    return { name: name, phone: phone, email: email, countryCode: dial || undefined };
+  }
+
+  gateBtn.addEventListener("click", function () {
+    var next = checkGate();
+    if (!next) return;
     lead = next;
+    phoneIn.value = next.phone;
     try {
       localStorage.setItem("magnets_expert_lead", JSON.stringify(lead));
     } catch (e) {}
     startChat();
     runPending();
+  });
+
+  [nameIn, phoneIn, emailIn].forEach(function (inp) {
+    inp.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        gateBtn.click();
+      }
+    });
+    inp.addEventListener("input", function () {
+      if (gateErr.textContent) gateErr.textContent = "";
+    });
   });
 
   rightToggle.addEventListener("click", function () {
@@ -669,9 +872,11 @@
   form.addEventListener("submit", function (e) {
     e.preventDefault();
     if (!validLead(lead)) {
-      gateErr.textContent = "Enter your name and at least WhatsApp or email.";
-      showGate();
-      nameIn.focus();
+      lead = null;
+      try {
+        localStorage.removeItem("magnets_expert_lead");
+      } catch (e2) {}
+      showGateError("Please enter your name and a valid WhatsApp number before chatting.", nameIn);
       return;
     }
     var text = (input.value || "").trim();
@@ -777,8 +982,12 @@
           return;
         }
         var err = res.j && res.j.error;
-        if (err && /name|whatsapp|email/i.test(err) && /required/i.test(err)) {
+        if (err && /name|whatsapp|email/i.test(err) && /required|valid/i.test(err)) {
           gateErr.textContent = err;
+          lead = null;
+          try {
+            localStorage.removeItem("magnets_expert_lead");
+          } catch (e2) {}
           showGate();
           return;
         }
