@@ -7,12 +7,17 @@
     encodeURIComponent(
       "Hi Arrowmatics Magnets — I'd like to talk to a human about magnets / separators."
     );
+  var WA_US =
+    "https://wa.me/60122112522?text=" +
+    encodeURIComponent(
+      "Hi Arrowmatics, I'm contacting you from magnets.com.my about magnets."
+    );
   var API = "/api/magnet-chat";
   var MAX_IMAGE_EDGE = 1280;
   var JPEG_QUALITY = 0.8;
   var REQUEST_TIMEOUT_MS = 70000;
   var FALLBACK_MSG =
-    "I could not answer just now. Please tap Talk to human — WhatsApp +60 12-211 2522 and send your message or photo there; we will reply with availability.";
+    "I could not answer just now. Please tap WhatsApp us — +60 12-211 2522 and send your message or photo there; we will reply with availability.";
   var MAX_DATA_URL_CHARS = 900000; /* ~650KB binary — keep CF / OpenRouter payloads small */
   var history = [];
   var lead = null;
@@ -196,12 +201,15 @@
     }),
   ]);
 
+  var WA_ICON =
+    '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5z"/></svg>';
   var human = el("a", {
     id: "magnets-expert-human",
-    href: WA,
+    href: WA_US,
     target: "_blank",
     rel: "noopener",
-    text: "Talk to human — WhatsApp +60 12-211 2522",
+    "aria-label": "WhatsApp us on +60 12-211 2522 (opens in a new tab)",
+    html: WA_ICON + '<span>WhatsApp us</span><span class="mec-wa-num">+60 12-211 2522</span>',
   });
 
   var trust = el("ul", {
@@ -291,6 +299,20 @@
   gate.appendChild(gateHint);
   gate.appendChild(gateErr);
   gate.appendChild(gateBtn);
+  gate.appendChild(
+    el("p", { class: "mec-gate-direct" }, [
+      el("span", { text: "Prefer not to fill in this form? " }),
+      el("a", {
+        id: "mec-gate-whatsapp",
+        href: WA_US,
+        target: "_blank",
+        rel: "noopener",
+        text: "WhatsApp us",
+        "aria-label": "Skip this form and WhatsApp us on +60 12-211 2522 (opens in a new tab)",
+      }),
+      el("span", { text: " directly." }),
+    ])
+  );
 
   /* ---- CHAT BODY: left messages + right upload ---- */
   var body = el("div", { id: "magnets-expert-body" });
@@ -491,7 +513,7 @@
           text:
             v === "up"
               ? "Thanks — glad it helped. Send a photo or WhatsApp +60 12-211 2522 when you are ready for a quote."
-              : "Sorry about that. Tap Talk to human (WhatsApp) and we will help directly — or rephrase your question here.",
+              : "Sorry about that. Tap WhatsApp us and we will help directly — or rephrase your question here.",
         })
       );
       try {

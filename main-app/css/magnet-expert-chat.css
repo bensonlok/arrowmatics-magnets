@@ -53,10 +53,29 @@
 }
 
 #magnets-expert-human {
-  display: block; margin: 10px 12px 0; text-align: center;
-  background: #25d366; color: #fff !important; text-decoration: none;
-  font-weight: 700; font-size: 13px; padding: 10px 12px; border-radius: 2px;
+  display: flex; align-items: center; justify-content: center; gap: 7px;
+  margin: 10px 12px 0; min-height: 42px; text-align: center;
+  background: #25d366; color: #062b16 !important; text-decoration: none;
+  font-weight: 700; font-size: 13px; line-height: 1.2; padding: 10px 12px; border-radius: 2px;
   flex-shrink: 0;
+}
+#magnets-expert-human:hover { background: #1ebe5a; }
+#magnets-expert-human:focus-visible,
+#magnets-expert-gate .mec-gate-direct a:focus-visible { outline: 3px solid #1558ff; outline-offset: 2px; }
+#magnets-expert-human svg { flex: 0 0 auto; }
+#magnets-expert-human .mec-wa-num { font-weight: 600; white-space: nowrap; }
+#magnets-expert-human .mec-wa-num::before { content: "·"; margin-right: 7px; }
+#magnets-expert-gate .mec-gate-direct {
+  margin: 0; padding-bottom: 4px; text-align: center;
+  font-size: 13px; line-height: 1.5; color: #334155;
+}
+#magnets-expert-gate .mec-gate-direct a {
+  color: #0b6b35; font-weight: 700; text-decoration: underline; text-underline-offset: 2px;
+  white-space: nowrap; padding: 4px 1px;
+}
+@media (max-width: 360px) {
+  #magnets-expert-human { margin: 8px 8px 0; padding: 9px 6px; gap: 5px; font-size: 12px; }
+  #magnets-expert-human .mec-wa-num::before { margin-right: 5px; }
 }
 
 #magnets-expert-gate {
